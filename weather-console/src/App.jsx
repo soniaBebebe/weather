@@ -3,7 +3,7 @@ import './App.css'
 import {LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar} from "recharts";
 
 async function fetchForecast(city){
-  const url=`https://api.open-meteo.com/v1/forecast` + `?latitude=${city.lat}&longitude=${city.lon}` + `&current_weather=true` + `&hourly=temperature_2m,cloud_cover` + `&daily=temperature_2m_max,temperature_2m_min,precipitation_sum` + `&timezone=auto`;
+  const url=`https://api.open-meteo.com/v1/forecast` + `?latitude=${city.lat}&longitude=${city.lon}` + `&current_weather=true` + `&hourly=temperature_2m,cloud_cover` + `&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,sunrise,sunset` + `&timezone=auto`;
   try{
     const res = await fetch(url);
     if(!res.ok) throw new Error("Ошибка запроса: "+res.status);
@@ -104,6 +104,8 @@ function buildFallback(city){
   const hourlyTemp=[];
   const hourlyCloud=[];
   const now=new Date();
+  const dailySunrise=[];
+  const dailySunset=[];
   for (let i=0; i<24; i++){
     const t=new Date(now);
     t.setHours(now.getHours()+i,0,0,0);
@@ -123,12 +125,17 @@ function buildFallback(city){
     dailyMax.push(+(temp+3+Math.sin(i/2)*2).toFixed(1));
     dailyMin.push(+(temp-4+Math.sin(i/2)*2).toFixed(1));
     dailyPrecip.push(+(Math.max(0,Math.sin(i*1.3+seed))*5).toFixed(1));
+    dailySunrise.push(`${dailyTime[i]}T07:${String(10+i*2).padStart(2,"0")}`);
+    dailySunset.push(`${dailyTime[i]}T17:${String(40-i*2).padStart(2,"0")}`);
   }
 
+  const pad=(n)=>String(n).padStart(2,"0");
+  const localNow=`${dailyTime[0]}T${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
   return{
-    current_weather:{temperature: temp, weathercode:1},
+    current_weather:{temperature: temp, weathercode:1, time:localNow},
     hourly:{time:hourlyTime, temperature_2m:hourlyTemp, cloud_cover:hourlyCloud},
-    daily:{time:dailyTime, temperature_2m_max:dailyMax, temperature_2m_min: dailyMin, precipitation_sum:dailyPrecip},
+    daily:{time:dailyTime, temperature_2m_max:dailyMax, temperature_2m_min: dailyMin, precipitation_sum:dailyPrecip, sunrise:dailySunrise, sunset:dailySunset},
     _fallback:true,
   };
 }
@@ -170,6 +177,49 @@ const CONTINENTS = [
 //   if ([95,96,99].includes(code)) return "Гроза";
 //   return "Облачно";
 // }
+
+function toMinutes(iso){
+  const [h,m]=iso.slice(11,16).split(":").map(Number);
+  return n*60+m;
+}
+
+function SunArc({daily, nowIso}){
+  const rise=daily.sunrise && daily.sunrise[0];
+  const set=daily.sunset && daily.sunset[0];
+  const r=toMinutes(rise);
+  const s=toMinutes(set);
+  const now=nowIso ? toMinutes(nowIso):r;
+  const isDay=now >= r && now <= s;
+  const p=Math.min(1, Math.max(0,(now-r) / (s-r)));
+
+  const cx=100, cy=90, R=78;
+  const sx=cx-R * Math.cos(Math.PI * p);
+  const sy=cy - R * Math.sin(Math.PI * p);
+  const len=s-R;
+  const label = {fontFamily:"var(--font-mono)", fontSize:9, fill:"var(--muted)"};
+
+  return(
+    <div className="sun">
+      <svg viewBox="0 0 200 208" width="100%" height="108" role="img" aria-label='Восход и закат'>
+        <line x1="10" y1={cy} x2="190" y2={cy} stroke="var(--line)"/>
+        <path d={`M ${cx-R}, ${cy} A ${R}, ${R} 0 0 1 ${cx+R}, ${cy}`}
+        fill="none" stroke="var(--line)" strokeWidth="1.5" strokeDasharray="4 4"/>
+        {isDay && p>0 &&(
+          <path d={`M ${cx-R}, ${cy} A ${R}, ${R} 0 0 1 ${sx}, ${sy}`}
+          fill="none" stroke="var(--amber)" strokeWidth="2"/>
+        )}
+
+        <circle cx={sx} cy={sy} r="7" fill="var(--amber)" opacity={isDay ? 1:0.35}/>
+
+        <text x={cx-R} y="104" textAnchor="middle" style={label}>{rise.slice(11,16)}</text>
+        <text x={cx+R} y="104" textAnchor="middle" style={label}>{rise.slice(11,16)}</text>
+      </svg>
+      <p className="hint">
+        Световой день: {Math.floor(len/60)} ч {len%60} мин{isday? "" : " сейчас ночь"}
+      </p>
+    </div>
+  )
+}
 
 function HourlyChart({hourly}){
   const rows=hourly.time.slice(0,24).map((t,i)=>({
@@ -257,6 +307,7 @@ function DetailPanel({city,data,history}){
       {data._fallback&& <p className='notice'>Демо-данные: реальный API недоступен</p>}
       <HourlyChart hourly={data.hourly}/>
       <WeeklyChart daily={data.daily}/>
+      <SunArc daily={data.daily} nowIso={data.current_weather.time}/>
       <p className='hint'>История: 7 дней (с задержкой архива)</p>
       {history ? <HistoryChart history={history}/> : <p className='hint'>Загружаем историю...</p>}
     </div>
@@ -523,7 +574,7 @@ export default function App() {
       <h1> Шаг 2: Живые данные с Open-Meteo</h1>
       <p> три параллельных запроса -- текущая температура на карте</p>
 
-      <div>
+      <div className='layers'>
         {LAYERS.map((l)=>(
           <button key={l.id} className={`layer-btn ${layer===l.id ? "active":""}`} onClick={()=>setLayer(l.id)}>
             {l.label}
