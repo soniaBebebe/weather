@@ -2,6 +2,30 @@ import { useState, useEffect, useMemo } from 'react'
 import './App.css'
 import {LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, BarChart, Bar} from "recharts";
 
+const UNITS=["C", "F"];
+
+const toUnit=(c,unit) =>
+(unit==="F"? (c*9)/5 + 32 : c);
+const fmtTemp = (c,unit)=>`${Math.round(toUnit(c,unit))} ${unit}`;
+
+function loadSaved(key, fallback){
+  try{
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v;
+  } catch{
+    return fallback;
+  }
+}
+
+function save(key, value){
+  try{
+    if(value===null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch{
+
+  }
+}
+
 async function fetchForecast(city){
   const url=`https://api.open-meteo.com/v1/forecast` + `?latitude=${city.lat}&longitude=${city.lon}` + `&current_weather=true` + `&hourly=temperature_2m,cloud_cover` + `&daily=temperature_2m_max,temperature_2m_min,precipitation_sum,sunrise,sunset` + `&timezone=auto`;
   try{
@@ -56,13 +80,15 @@ function buildHistoryFallback(city){
     _fallback:true,
   };
 }
-function HistoryChart ({history}){
+function HistoryChart ({history,unit}){
   const d=history.daily;
   const rows=d.time
   .map((t,i)=>({
     day: new Date(t+"T12:00:00").toLocaleDateString("ru-RU", {weekday:"short"}),
-    max:d.temperature_2m_max[i],
-    min:d.temperature_2m_min[i],
+    max:d.temperature_2m_max[i]==
+      null?null: +toUnit(d.temperature_2m_max[i], unit).toFixed(1),
+    min:d.temperature_2m_min[i]==
+      null?null: +toUnit(d.temperature_2m_min[i], unit).toFixed(1),
     precip:d.precipitation_sum[i],
   })).filter((r)=> r.max !=null && r.min !=null);
   const tip={
@@ -180,7 +206,7 @@ const CONTINENTS = [
 
 function toMinutes(iso){
   const [h,m]=iso.slice(11,16).split(":").map(Number);
-  return n*60+m;
+  return h*60+m;
 }
 
 function SunArc({daily, nowIso}){
@@ -215,16 +241,16 @@ function SunArc({daily, nowIso}){
         <text x={cx+R} y="104" textAnchor="middle" style={label}>{rise.slice(11,16)}</text>
       </svg>
       <p className="hint">
-        Световой день: {Math.floor(len/60)} ч {len%60} мин{isday? "" : " сейчас ночь"}
+        Световой день: {Math.floor(len/60)} ч {len%60} мин{isDay? "" : " сейчас ночь"}
       </p>
     </div>
   )
 }
 
-function HourlyChart({hourly}){
+function HourlyChart({hourly, unit}){
   const rows=hourly.time.slice(0,24).map((t,i)=>({
     hour:new Date(t).toLocaleTimeString("ru-RU", {hour:"2-digit"}),
-    temp:hourly.temperature_2m[i]
+    temp: +toUnit(hourly.temperature_2m[i], unit).toFixed(1),
   }));
   return(
     <ResponsiveContainer width="100%" height={140}>
@@ -285,7 +311,7 @@ function AnimatedIcon({type}){
 }
 
 
-function DetailPanel({city,data,history}){
+function DetailPanel({city,data,history, unit}){
   if(!city){
     return <p className='hint'>Кликните по городу на карте, чтобы узнать прогноз</p>;
   }
@@ -297,7 +323,7 @@ function DetailPanel({city,data,history}){
       <div className='panel-head'>
         <h2>{city.name}</h2>
         <AnimatedIcon type={iconTypeFromCode(data.current_weather.weathercode)}/>
-        <span className='temp'>{Math.round(data.current_weather.temperature)}C</span>
+        <span className='temp'>{Math.round(data.current_weather.temperature, unit)}C</span>
       </div>
       <p className='region'>{city.region}</p>
       <p className='cords'>
@@ -305,22 +331,22 @@ function DetailPanel({city,data,history}){
       </p>
       <p className='condition'>{iconTypeFromCode(data.current_weather.weathercode)}</p>
       {data._fallback&& <p className='notice'>Демо-данные: реальный API недоступен</p>}
-      <HourlyChart hourly={data.hourly}/>
-      <WeeklyChart daily={data.daily}/>
+      <HourlyChart hourly={data.hourly} unit={unit}/>
+      <WeeklyChart daily={data.daily} unit={unit}/>
       <SunArc daily={data.daily} nowIso={data.current_weather.time}/>
       <p className='hint'>История: 7 дней (с задержкой архива)</p>
-      {history ? <HistoryChart history={history}/> : <p className='hint'>Загружаем историю...</p>}
+      {history ? <HistoryChart history={history} unit={unit}/> : <p className='hint'>Загружаем историю...</p>}
     </div>
   )
 }
 
-function WeeklyChart({daily}){
+function WeeklyChart({daily,unit}){
   const rows=daily.time.map((d,i)=>({
     day: new Date(d).toLocaleDateString("ru-RU", {weekday:"short"}),
-    base: daily.temperature_2m_min[i],
-    range: daily.temperature_2m_max[i]-daily.temperature_2m_min[i],
-    min: daily.temperature_2m_min[i],
-    max: daily.temperature_2m_max[i],
+    base: toUnit(daily.temperature_2m_min[i], unit),
+    range: (daily.temperature_2m_max[i]-daily.temperature_2m_min[i])*(unit==="F"?9/5:1),
+    min: +toUnit(daily.temperature_2m_min[i], unit).toFixed(1),
+    max: +toUnit(daily.temperature_2m_max[i]).toFixed(1),
   }))
   return(
     <ResponsiveContainer width="100%" height ={150}>
@@ -358,10 +384,11 @@ function layerValue(layer,data){
     return data.hourly.cloud_cover[currentHourIndex(data)];
   }
 
-function layerLabel(layer,v){
+function layerLabel(layer,v, unit){
   if (v==null) return "...";
-  if(layer==="temperature") return `${Math.round(v)}C`;
+  if(layer==="temperature") return fmtTemp(v,unit);
   if(layer==="precip") return `${v}mm`;
+
   return `${Math.round(v)}%`;
 }
 
@@ -380,7 +407,7 @@ function markerLook(layer,v){
   return {fill:"var(--paper)", opacity:0.25+0.75 * (v/100), halo:0};
 }
 
-function WorldMap({dataByCity, selectedId, onSelect, layer}){
+function WorldMap({dataByCity, selectedId, onSelect, layer, unit}){
   return(
     <svg viewBox="0 0 1000 500" className='world-map' role="img" aria-label="World Map">
       <rect width="1000" height="500" fill="var(--panel)"/>
@@ -419,7 +446,7 @@ function WorldMap({dataByCity, selectedId, onSelect, layer}){
           {data ? `${Math.round(data.current_weather.temperature)}C`: "..."}
         </text> */}
         <text y="24" textAnchor="middle" fontFamily="var(--font-mono)" fontSize="14" fill="var(--muted)"> 
-          {layerLabel(layer, value)}{data && data._fallback ? " *" : ""} 
+          {layerLabel(layer, value, unit)}{data && data._fallback ? " *" : ""} 
         </text>
       </g>
       );
@@ -432,9 +459,19 @@ function WorldMap({dataByCity, selectedId, onSelect, layer}){
 export default function App() {
   const coords=useMemo(()=>CITIES.map((c)=>({...c,...toXY(c.lat, c.lon) })), []);
   const [dataByCity, setDataByCity] = useState({});
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState(()=>{
+    const saved=loadSaved("wx-city", null);
+    return CITIES.some((c)=> c.id === saved)?saved:null
+  });
+  const{unit, setUnit} = useState(()=>{
+    const saved = loadSaved("wx-unit", "C");
+    return UNITS.includes(saved) ? saved : "C"
+  });
   const [layer,setLayer]=useState("temperature");
   const [historyByCity, setHistoryByCity]=useState({});
+
+  useEffect(()=>{save("wx-city", selectedId);}, [selectedId]);
+  useEffect(()=>{save("wx-unit", unit);}, [unit]);
 
   useEffect(()=>{
     if(!selectedId || historyByCity[selectedId]) return;
@@ -580,12 +617,19 @@ export default function App() {
             {l.label}
           </button>
         ))}
+        <div className='units'>
+          {UNITS.map((u)=>{
+            <button key={u} className={`layer-btn ${unit===u ? "active" : ""}`} onClick={()=>setUnit(u)}>
+               '{u}
+            </button>
+          })}
+        </div>
       </div>
 
       <div className="map-wrap">
-        <WorldMap dataByCity={dataByCity} selectedId={selectedId} onSelect={setSelectedId} layer={layer} />
+        <WorldMap dataByCity={dataByCity} selectedId={selectedId} onSelect={setSelectedId} layer={layer} unit={unit}/>
       </div>
-      <DetailPanel city={selectedCity} data={selectedId ? dataByCity[selectedId]:null} history={selectedId ? historyByCity[selectedId]:null} />
+      <DetailPanel city={selectedCity} data={selectedId ? dataByCity[selectedId]:null} history={selectedId ? historyByCity[selectedId]:null} unit={unit} />
       <p className='mono' style={{marginTop:10}}>
         {selectedId ? `Выбран: ${CITIES.find((c)=>c.id===selectedId).name}` : "Кликните по городу на карте"}
       </p>
