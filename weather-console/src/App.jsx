@@ -323,7 +323,7 @@ function DetailPanel({city,data,history, unit}){
       <div className='panel-head'>
         <h2>{city.name}</h2>
         <AnimatedIcon type={iconTypeFromCode(data.current_weather.weathercode)}/>
-        <span className='temp'>{Math.round(data.current_weather.temperature, unit)}C</span>
+        <span className='temp'>{fmtTemp(data.current_weather.temperature, unit)}</span>
       </div>
       <p className='region'>{city.region}</p>
       <p className='cords'>
@@ -346,7 +346,7 @@ function WeeklyChart({daily,unit}){
     base: toUnit(daily.temperature_2m_min[i], unit),
     range: (daily.temperature_2m_max[i]-daily.temperature_2m_min[i])*(unit==="F"?9/5:1),
     min: +toUnit(daily.temperature_2m_min[i], unit).toFixed(1),
-    max: +toUnit(daily.temperature_2m_max[i]).toFixed(1),
+    max: +toUnit(daily.temperature_2m_max[i], unit).toFixed(1),
   }))
   return(
     <ResponsiveContainer width="100%" height ={150}>
@@ -463,7 +463,7 @@ export default function App() {
     const saved=loadSaved("wx-city", null);
     return CITIES.some((c)=> c.id === saved)?saved:null
   });
-  const{unit, setUnit} = useState(()=>{
+  const[unit, setUnit] = useState(()=>{
     const saved = loadSaved("wx-unit", "C");
     return UNITS.includes(saved) ? saved : "C"
   });
