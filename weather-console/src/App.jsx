@@ -4,6 +4,36 @@ import {LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContain
 
 const UNITS=["C", "F"];
 
+const MAX_CUSTOM=6;
+
+function loadCustomCities(){
+  try{
+    const arr=JSON.parse(loadSaved("wx-custom", "[]"));
+    if(!Array.isArray(arr)) return[];
+    return arr.filter((c)=> c && typeof c.id ==="string" && typeof c.name === "string" && Number.isFinite(c.lat) && Number.isFinite(c.lon))
+    .slice(0, MAX_CUSTOM)
+    .map((c)=>({...c, custom:true}));
+  }
+  catch{
+    return [];
+  }
+}
+
+async function searchCities(query) {
+  const url = `https://geocoding-api.open-meteo.com/v1/search` +
+    `?name=${encodeURIComponent(query)}&count=5&language=ru&format=json`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error("geocoding " + res.status);
+  const json=await res.json();
+  return (json.results || []).map((r)=>({
+    id: `g${r.id}`,
+    name: r.name,
+    region:[r.admin1, r.country].filter(Boolean).join(","),
+    lat:r.latitude,
+    lon:r.longitude,
+  }))
+}
+
 const toUnit=(c,unit) =>
 (unit==="F"? (c*9)/5 + 32 : c);
 const fmtTemp = (c,unit)=>`${Math.round(toUnit(c,unit))} ${unit}`;
@@ -310,6 +340,18 @@ function AnimatedIcon({type}){
   )
 }
 
+function CitySearch({cities, onPick}){
+  const [query, setQuery]=useState("");
+  const [results,setResults]=useState([]);
+  const [status,setStatus]=useState("idle");
+  const customCount=cities.filter((c)=>c.custom).length;
+  const full=customCount >= MAX_CUSTOM;
+
+  const onMap=(r)=>
+    cities.some((c)=> Math.abs(c.lat-r.lat)<0.5 &&
+    Math.abs(c.lon-r.lon)<0.5);
+    //nachat atsuda!!!
+}
 
 function DetailPanel({city,data,history, unit}){
   if(!city){
@@ -594,6 +636,12 @@ export default function App() {
         color:var(--amber);
         }
 
+        .units{
+        margin-left:auto; 
+        display: flex;
+        gap:6px;
+        }
+
         @keyframes iconspin{
           to{transform:rotate(360deg);}
         }
@@ -618,11 +666,11 @@ export default function App() {
           </button>
         ))}
         <div className='units'>
-          {UNITS.map((u)=>{
+          {UNITS.map((u)=>(
             <button key={u} className={`layer-btn ${unit===u ? "active" : ""}`} onClick={()=>setUnit(u)}>
-               '{u}
+               °{u}
             </button>
-          })}
+          ))}
         </div>
       </div>
 
